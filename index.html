@@ -817,6 +817,11 @@ const WORK_SHEET_KEYS = {
 let draftRestored = false;
 let autoSaveTimer = null;
 
+function getNoOtAlertMsg(status){
+  const label = (status === 'काज' || status === 'बिदा') ? status : 'खाली';
+  return label + ' मा OT दिन मिल्दैन।';
+}
+
 const CATEGORY_POOLS = {
   'प्रशासन': [
     "श्री रिता मरिक", "श्री अम्बिका थापा", "श्री उर्मिला राई",
@@ -1093,12 +1098,24 @@ function assignBulkOT(){
   if (isNaN(otVal) || otVal < 0) { msgEl.className='error'; msgEl.textContent='OT घण्टा राख्नुहोस्।'; return; }
 
   const emp = employees[idx];
+  const blockedDays = [];
   for(let d = from-1; d <= to-1; d++){
-    emp.days[d].ot = otVal;
+    if (emp.days[d].status !== 'हा') {
+      emp.days[d].ot = 0;
+      if (otVal > 0) {
+        const stLabel = (emp.days[d].status === 'काज' || emp.days[d].status === 'बिदा') ? emp.days[d].status : 'खाली';
+        blockedDays.push((d+1) + ' (' + stLabel + ')');
+      }
+    } else {
+      emp.days[d].ot = otVal;
+    }
   }
   activeEditIndex = idx;
   renderRows();
   saveDraftToLocalStorage();
+  if (blockedDays.length > 0) {
+    alert('गते ' + blockedDays.join(', ') + ' मा OT दिन मिल्दैन।');
+  }
   msgEl.className='';
   msgEl.textContent = '✔ ' + (emp.name||'यो कर्मचारी') + ' लाई गते ' + from + ' देखि ' + to + ' सम्म ' + (otVal > 0 ? otVal : '-') + ' OT थपियो।';
 }
@@ -1115,6 +1132,9 @@ function assignBulkStatus(){
 
   for(let d=from-1; d<=to-1; d++){
     employees[idx].days[d].status = status;
+    if (status !== 'हा') {
+      employees[idx].days[d].ot = 0;
+    }
   }
 
   activeEditIndex = idx;
@@ -1149,8 +1169,15 @@ function handleOtKeyNavigation(e, empIdx, dayIdx){
       }
     }
   } else if (e.key === 'ArrowUp') {
-    
     e.preventDefault();
+    if (employees[empIdx].days[dayIdx].status !== 'हा') {
+      employees[empIdx].days[dayIdx].ot = 0;
+      e.target.value = '-';
+      updateTotalsCells(empIdx);
+      saveDraftToLocalStorage();
+      alert(getNoOtAlertMsg(employees[empIdx].days[dayIdx].status));
+      return;
+    }
     let cur = Number(employees[empIdx].days[dayIdx].ot) || 0;
     cur += 1;
     employees[empIdx].days[dayIdx].ot = cur;
@@ -1159,8 +1186,15 @@ function handleOtKeyNavigation(e, empIdx, dayIdx){
     updateTotalsCells(empIdx);
     saveDraftToLocalStorage();
   } else if (e.key === 'ArrowDown') {
-    
     e.preventDefault();
+    if (employees[empIdx].days[dayIdx].status !== 'हा') {
+      employees[empIdx].days[dayIdx].ot = 0;
+      e.target.value = '-';
+      updateTotalsCells(empIdx);
+      saveDraftToLocalStorage();
+      alert(getNoOtAlertMsg(employees[empIdx].days[dayIdx].status));
+      return;
+    }
     let cur = Number(employees[empIdx].days[dayIdx].ot) || 0;
     cur = Math.max(0, cur - 1);
     employees[empIdx].days[dayIdx].ot = cur;
@@ -1198,6 +1232,9 @@ function renderRows(){
   body.innerHTML = '';
 
   employees.forEach((emp, idx)=>{
+    emp.days.forEach(d=>{
+      if (d.status !== 'हा') d.ot = 0;
+    });
     computeTotals(emp);
 
     const isRowEditable = (activeEditIndex === idx);
@@ -1282,6 +1319,9 @@ function renderRows(){
         const cur = STATUS_CYCLE.indexOf(emp.days[d].status || "");
         const next = STATUS_CYCLE[(cur+1) % STATUS_CYCLE.length];
         emp.days[d].status = next;
+        if (next !== 'हा') {
+          emp.days[d].ot = 0;
+        }
         statusBtn.textContent = next || '-';
         statusBtn.className = 'status-btn ' + STATUS_CLASS[next];
         updateTotalsCells(idx);
@@ -1325,7 +1365,7 @@ function renderRows(){
       otInput.className = 'ot-input';
       otInput.type = 'text';
       otInput.placeholder = '-';
-      const curOt = Number(emp.days[d].ot) || 0;
+      const curOt = emp.days[d].status === 'हा' ? (Number(emp.days[d].ot) || 0) : 0;
       otInput.value = curOt > 0 ? curOt : '-';
       otInput.id = 'ot-'+idx+'-'+d;
 
@@ -1337,12 +1377,20 @@ function renderRows(){
           e.target.blur();
           return;
         }
-        if(e.target.value === '-') e.target.value = '';
+        if(e.target.value === '-' && emp.days[d].status === 'हा') e.target.value = '';
         else e.target.select();
       };
 
       otInput.oninput = (e)=>{
         if(activeEditIndex !== idx) return;
+        if(emp.days[d].status !== 'हा') {
+          emp.days[d].ot = 0;
+          e.target.value = '-';
+          updateTotalsCells(idx);
+          saveDraftToLocalStorage();
+          alert(getNoOtAlertMsg(emp.days[d].status));
+          return;
+        }
         let raw = e.target.value.trim();
         let val = Number(raw);
         if (isNaN(val) || val <= 0 || raw === '' || raw === '-') {
@@ -1702,11 +1750,20 @@ function selectMemoDept(dept, checkboxEl){
 
   const tabs = document.querySelectorAll('.memo-tab');
   if (!checkboxEl.checked) {
+    allChks.forEach(c => {
+      if (c.parentElement) c.parentElement.classList.remove('hidden');
+    });
     tabs.forEach(t => t.classList.add('hidden'));
     currentMemoType = '';
     document.getElementById('memoContent').innerHTML = buildMemoHTML('');
     return;
   }
+
+  allChks.forEach(c => {
+    if (c.parentElement) {
+      c.parentElement.classList.toggle('hidden', c !== checkboxEl);
+    }
+  });
 
   let firstMatchingTab = null;
   tabs.forEach(t => {
@@ -1748,7 +1805,10 @@ function showMemoTab(type){
 }
 
 function openMemoModal(){
-  document.querySelectorAll('input[name="memoDeptChk"]').forEach(c => c.checked = false);
+  document.querySelectorAll('input[name="memoDeptChk"]').forEach(c => {
+    c.checked = false;
+    if (c.parentElement) c.parentElement.classList.remove('hidden');
+  });
   document.querySelectorAll('.memo-tab').forEach(t => t.classList.add('hidden'));
   currentMemoType = '';
   document.getElementById('memoContent').innerHTML = buildMemoHTML('');
